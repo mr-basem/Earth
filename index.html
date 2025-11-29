@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interactive 3D Earth</title>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    #globeViz { width: 100vw; height: 100vh; }
+    
+    .title-overlay {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 255, 255, 0.9);
+      text-align: center;
+      pointer-events: none;
+      z-index: 10;
+      text-shadow: 0 0 10px rgba(0,0,0,0.8);
+    }
+    
+    h1 {
+      margin: 0;
+      font-weight: 300;
+      letter-spacing: 2px;
+      font-size: 2.5rem;
+    }
+    
+    p {
+      margin-top: 5px;
+      font-size: 1rem;
+      color: rgba(255, 255, 255, 0.7);
+    }
+
+    .info-panel {
+      position: absolute;
+      bottom: 30px;
+      right: 30px;
+      background: rgba(10, 20, 30, 0.85);
+      backdrop-filter: blur(10px);
+      padding: 20px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: white;
+      max-width: 300px;
+      display: none;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      transition: all 0.3s ease;
+    }
+
+    .info-panel h2 {
+      margin-top: 0;
+      color: #4da6ff;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      padding-bottom: 10px;
+    }
+
+    .info-panel a {
+      display: inline-block;
+      margin-top: 15px;
+      padding: 10px 20px;
+      background: linear-gradient(45deg, #4da6ff, #0066cc);
+      color: white;
+      text-decoration: none;
+      border-radius: 25px;
+      font-weight: bold;
+      transition: transform 0.2s;
+    }
+
+    .info-panel a:hover {
+      transform: scale(1.05);
+    }
+  </style>
+  <!-- Import Globe.gl -->
+  <script src="//unpkg.com/globe.gl"></script>
+</head>
+<body>
+  <div class="title-overlay">
+    <h1>PLANET EARTH</h1>
+    <p>Interactive Visualization • Click a country to explore</p>
+  </div>
+
+  <div id="globeViz"></div>
+
+  <div id="infoPanel" class="info-panel">
+    <h2 id="countryName">Country</h2>
+    <p>Explore detailed information about this country on Wikipedia.</p>
+    <a id="wikiLink" href="#" target="_blank">Read on Wikipedia</a>
+  </div>
+
+  <script>
+    const colorScale = (t) => `hsl(${180 + t * 50}, 70%, 50%)`;
+
+    // Initialize the globe
+    const world = Globe()
+      (document.getElementById('globeViz'))
+      .globeImageUrl('//unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
+      .bumpImageUrl('//unpkg.com/three-globe/example/img/earth-topology.png')
+      .backgroundImageUrl('//unpkg.com/three-globe/example/img/night-sky.png')
+      .showAtmosphere(true)
+      .atmosphereColor('#3a228a')
+      .atmosphereAltitude(0.15)
+      .polygonCapColor(feat => 'rgba(200, 200, 200, 0)') // Transparent initially
+      .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
+      .polygonStrokeColor(() => '#111')
+      .polygonLabel(({ properties: d }) => `
+        <div style="background: rgba(0,0,0,0.8); color: white; padding: 5px 10px; border-radius: 4px;">
+          <b>${d.ADMIN}</b>
+        </div>
+      `)
+      .onPolygonHover(hoverD => {
+        world
+          .polygonCapColor(d => d === hoverD ? 'rgba(77, 166, 255, 0.3)' : 'rgba(200, 200, 200, 0)')
+          .polygonStrokeColor(d => d === hoverD ? '#4da6ff' : 'rgba(255,255,255,0.1)');
+      })
+      .onPolygonClick(d => {
+        if (d) {
+          showCountryInfo(d.properties.ADMIN);
+          
+          // Focus on the country
+          const coords = world.getCoords(d.properties.LAT || 0, d.properties.LON || 0); // Note: polygon data might not have centroid directly, but let's try to just show info first.
+          // Better approach for focus: calculate centroid of polygon if needed, but for now just showing info is good.
+        }
+      });
+
+    // Load country data
+    fetch('//unpkg.com/world-atlas/countries-110m.json').then(res => res.json()).then(countries => {
+      // We need GeoJSON for globe.gl
+      // Actually globe.gl has a helper or we can fetch geojson directly.
+      // Let's fetch a ready-to-use GeoJSON of countries.
+      fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson')
+        .then(res => res.json())
+        .then(countries => {
+          world.polygonsData(countries.features);
+        });
+    });
+
+    // Auto-rotate
+    world.controls().autoRotate = true;
+    world.controls().autoRotateSpeed = 0.5;
+
+    // Interaction handling
+    function showCountryInfo(countryName) {
+      const panel = document.getElementById('infoPanel');
+      const nameEl = document.getElementById('countryName');
+      const linkEl = document.getElementById('wikiLink');
+
+      nameEl.textContent = countryName;
+      linkEl.href = `https://en.wikipedia.org/wiki/${countryName.replace(/\s+/g, '_')}`;
+      
+      panel.style.display = 'block';
+      
+      // Stop rotation when interacting
+      world.controls().autoRotate = false;
+    }
+
+    // Resume rotation if clicked on background
+    document.getElementById('globeViz').addEventListener('click', (e) => {
+      if (e.target.tagName === 'CANVAS') {
+        // We rely on onPolygonClick for countries. If we click empty space, maybe resume?
+        // Hard to detect empty space click easily with just canvas click listener without raycaster, 
+        // but globe.gl handles clicks.
+      }
+    });
+  </script>
+</body>
+</html>
